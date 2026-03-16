@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Tingling Chat App</title>
+    <script src="https://download.agora.io/sdk/release/AgoraRTC_N-4.11.0.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        body { background: #f0f2f5; height: 100vh; display: flex; flex-direction: column; overflow: hidden; }
+
+        /* App Header */
+        .header { background: #075E54; color: white ; padding: 15px; display: flex; justify-content: space-between; align-items: center; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .header h1 { font-size: 20px; }
+
+        /* Screens */
+        .screen { display: none; flex: 1; flex-direction: column; padding: 15px; overflow-y: auto; padding-bottom: 80px; }
+        .active-screen { display: flex; }
+
+        /* UI Elements */
+        .my-id-card { background: white ; padding: 15px; border-radius: 10px; margin-bottom: 15px; border-left: 5px solid #128C7E; box-shadow: 0 1px 3px rgba(0,0,0,0.1); }
+        .search-area { display: flex; gap: 10px; margin-bottom: 20px; }
+        .search-area input { flex: 1; padding: 12px; border: 1px solid #ddd; border-radius: 25px; outline: none; }
+        .search-area button { background: #128C7E; color: white ; border: none; padding: 0 20px; border-radius: 25px; font-weight: bold; }
+
+        .friend-card { background: white ; padding: 15px; border-radius: 12px; display: flex; align-items: center; gap: 15px; margin-bottom: 10px; }
+        .avatar { width: 50px; height: 50px; background: #ddd; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-weight: bold; }
+        .call-btn { background: #25D366; color: white ; border: none; padding: 10px 15px; border-radius: 8px; font-weight: bold; margin-left: auto; }
+
+        /* Bottom Nav Fix */
+        .bottom-nav { position: fixed; bottom: 0; width: 100%; background: white ; display: flex; height: 70px; border-top: 1px solid #ddd; }
+        .nav-item { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; color: #666; cursor: pointer; }
+        .nav-item.active { color: #128C7E; font-weight: bold; }
+        .nav-item i { font-size: 20px; margin-bottom: 4px; }
+
+        /* Call Overlay */
+        #call-ui { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: white ; display: none; z-index: 1000; }
+        #remote-video { width: 100%; height: 100%; }
+        #local-video { position: absolute; top: 20px; right: 20px; width: 100px; height: 150px; border: 2px solid white ; z-index: 1001; }
+        .end-btn { position: absolute; bottom: 50px; left: 50%; transform: translateX(-50%); background: #ff4b5c; color: white ; border: none; padding: 15px 40px; border-radius: 30px; font-weight: bold; z-index: 1002; }
+    </style>
+</head>
+<body>
+
+    <header class="header">
+        <h1>Tingling</h1>
+        <div id="status" style="width: 10px; height: 10px; background: #4CAF50; border-radius: 50%;"></div>
+    </header>
+
+    <main id="chat-screen" class="screen active-screen">
+        <div class="my-id-card">
+            <strong>My ID:</strong> <span id="my-uid">...</span>
+        </div>
+        <div class="search-area">
+            <input type="text" id="friend-id-input" placeholder="Enter Friend's ID">
+            <button onclick="addFriend()">Add</button>
+        </div>
+        <div id="friend-list"></div>
+    </main>
+
+    <main id="profile-screen" class="screen">
+        <div class="my-id-card" style="text-align: center; padding: 40px;">
+            <div class="avatar" style="width: 80px; height: 80px; margin: 0 auto 15px; font-size: 30px;">👤</div>
+            <h3 id="prof-name">User</h3>
+            <p id="prof-id" style="color: #888;"></p>
+        </div>
+    </main>
+
+    <div id="call-ui">
+        <div id="remote-video"></div>
+        <div id="local-video"></div>
+        <button class="end-btn" onclick="endCall()">End Call</button>
+    </div>
+
+    <nav class="bottom-nav">
+        <div class="nav-item active" onclick="switchTab('chat', this)"><i>💬</i><span>Chats</span></div>
+        <div class="nav-item" onclick="switchTab('profile', this)"><i>👦</i><span>You</span></div>
+        <div class="nav-item" style="color: #d9534f;" onclick="location.reload()"><i>🚪</i><span>Logout</span></div>
+        <div 
+    </nav>
+
+    <script>
+        // --- CONFIGURATION ---
+        // Yahan apni App ID paste kijiye jo aapne Agora se copy ki hai
+        const APP_ID = "0592f645deb7445b8e703764c1385f21"; 
+        
+        let client = AgoraRTC.createClient({ mode: "rtc", codec: "vp8" });
+        let localTracks = { videoTrack: null, audioTrack: null };
+
+        const myUID = "user_" + Math.floor(Math.random() * 9000 + 1000);
+        document.getElementById('my-uid').innerText = myUID;
+        document.getElementById('prof-id').innerText = "ID: " + myUID;
+
+        // --- NAVIGATION ---
+        function switchTab(tab, el) {
+            document.querySelectorAll('.screen').forEach(s => s.classList.remove('active-screen'));
+            document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+            document.getElementById(tab + '-screen').classList.add('active-screen');
+            el.classList.add('active');
+        }
+
+        // --- CHAT LOGIC ---
+        function addFriend() {
+            const id = document.getElementById('friend-id-input').value;
+            if(!id) return alert("Please enter ID");
+            const list = document.getElementById('friend-list');
+            const item = document.createElement('div');
+            item.className = 'friend-card';
+            item.innerHTML = `
+                <div class="avatar">${id.substring(0,2).toUpperCase()}</div>
+                <div><h4>${id}</h4><p style="font-size:12px; color:green;">Online</p></div>
+                <button class="call-btn" onclick="startCall('${id}')">Call</button>
+            `;
+            list.appendChild(item);
+            document.getElementById('friend-id-input').value = "";
+        }
+
+        // --- AGORA CALL LOGIC ---
+        async function startCall(channel) {
+            if(APP_ID === "agora_app_id") return alert("Siddharth Bhai Pehle apni Agora App ID code mein daalein!");
+            
+            try {
+                document.getElementById('call-ui').style.display = 'block';
+                
+                client.on("user-published", async (user, mediaType) => {
+                    await client.subscribe(user, mediaType);
+                    if (mediaType === "video") user.videoTrack.play("remote-video");
+                    if (mediaType === "audio") user.audioTrack.play();
+                });
+
+                await client.join(APP_ID, channel, null, myUID);
+                localTracks.audioTrack = await AgoraRTC.createMicrophoneAudioTrack();
+                localTracks.videoTrack = await AgoraRTC.createCameraVideoTrack();
+                
+                localTracks.videoTrack.play("local-video");
+                await client.publish([localTracks.audioTrack, localTracks.videoTrack]);
+            } catch (err) {
+                console.error(err);
+                alert("Security Error: Aapne shayad HTTPS use nahi kiya ya ID galat hai.");
+                endCall();
+            }
+        }
+
+        async function endCall() {
+            if(localTracks.videoTrack) { localTracks.videoTrack.stop(); localTracks.videoTrack.close(); }
+            if(localTracks.audioTrack) { localTracks.audioTrack.stop(); localTracks.audioTrack.close(); }
+            await client.leave();
+            document.getElementById('call-ui').style.display = 'none';
+        }
+    </script>
+</body>
+  </html>
